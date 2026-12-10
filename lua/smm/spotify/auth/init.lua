@@ -18,7 +18,7 @@ local function get_oauth_info()
     scope = table.concat(config.get().scope, ' '),
     code_challenge_method = 'S256',
     code_challenge = code_challenge,
-    redirect_uri = config.get().callback_url .. ':' .. config.get().callback_port,
+    redirect_uri = config.get().callback_url,
     state = state,
   }
 
@@ -39,6 +39,7 @@ function M.initiate_oauth_flow()
   local oauth_url, redirect_uri, code_verifier, state = get_oauth_info()
   local port = config.get().callback_port
 
+  logger.info('OAuth URL (paste into your browser if it does not open): %s', oauth_url)
   os_utils.open_browser(oauth_url)
 
   local oauth_code = sock.start_server(port, state)
@@ -57,7 +58,7 @@ end
 function M.refresh_access_token(refresh_token)
   local auth_info = requests.refresh_access_token(refresh_token)
   if not auth_info then
-    logger.error 'Unable to refresh token'
+    logger.warn 'Unable to refresh Spotify access token'
     return
   end
   return auth_info

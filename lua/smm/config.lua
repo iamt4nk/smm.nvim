@@ -18,6 +18,11 @@ local default_config = {
     playback_width = 45,
     progress_bar_width = 35,
     song_links = true,
+    lyrics = {
+      enabled = true, -- Show synced lyrics (from lrclib.net) under the playback info
+      offset_ms = 250, -- Shift lyric timing; positive values show lyrics earlier. `:Spotify lyrics offset` calibrates per device
+      word_highlight = true, -- Highlight the word currently being sung
+    },
   },
 
   spotify = {

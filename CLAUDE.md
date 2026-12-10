@@ -23,7 +23,7 @@ Key style rules (from `.stylua.toml`): 2-space indent, single quotes preferred, 
 ### Entry points
 
 - `plugin/smm.lua` — Neovim plugin loader; calls `require('smm').setup(config)`
-- `lua/smm/init.lua` — `M.setup()` wires together the three subsystems: `spotify`, `playback`, `search`
+- `lua/smm/init.lua` — `M.setup()` wires together the three subsystems: `spotify`, `playback`, `search` (`playback` also sets up `lyrics`)
 - `lua/smm/commands.lua` — registers the `:Spotify` user command; routes sub-commands to `playback` module functions
 
 ### Subsystems
@@ -40,10 +40,18 @@ Key style rules (from `.stylua.toml`): 2-space indent, single quotes preferred, 
 **`lua/smm/playback/`** — the running playback session
 
 - `manager.lua` — owns the session state (`playback_info`, the timer). `start_session()` creates a `Timer` and wires it to handler closures. `stop_session()` tears everything down.
-- `timer.lua` — `SMM_PlaybackTimer` wraps `vim.uv.new_timer()`. Every `timer_update_interval` ms it increments `current_pos` and calls `update`; every `timer_sync_interval` ms it calls `sync` (an async Spotify API fetch) to re-anchor the position.
-- `handlers.lua` — factory functions (e.g. `create_sync_handler`, `create_pause_handler`) that return closures. The manager calls these factories once and stores the results. Each handler calls a function in `spotify/requests.lua` and mutates playback state on success.
-- `init.lua` — public API consumed by `commands.lua`: `toggle_window`, `pause`, `resume`, `play`, `next`, `previous`, etc. Also owns the `SMM_UI_Window` instance and extmark-based clickable song links.
+- `timer.lua` — `SMM_PlaybackTimer` wraps `vim.uv.new_timer()`. The position is anchored (`anchor_pos`/`anchor_time`) and derived from `vim.uv.hrtime()` by `get_position()`, so it does not drift. Every `timer_update_interval` ms it refreshes `current_pos` and calls `update`; every `timer_sync_interval` ms it calls `sync` (an async Spotify API fetch) to re-anchor the position via `set_position()`.
+- `manager.get_position()` — clock-interpolated position, more precise than `playback_info.progress_ms`; used by lyrics.
+- `handlers.lua` — factory functions (e.g. `create_sync_handler`, `create_pause_handler`) that return closures. The manager calls these factories once and stores the results. Each handler calls a function in `spotify/requests.lua` and mutates playback state on success. The sync handler adds half the request round trip (capped at 500 ms) to `progress_ms` while playing.
+- `init.lua` — public API consumed by `commands.lua`: `toggle_window`, `pause`, `resume`, `play`, `next`, `previous`, `toggle_lyrics`, etc. Also owns the `SMM_UI_Window` instance, extmark-based clickable song links, and the lyrics section (appended after a blank line under the playback info, highlighted in the `smm_lyrics` namespace). A one-shot uv timer armed for the next word/line boundary re-renders only the lyric rows.
 - `utils.lua` — formats a `SMM_PlaybackInfo` table into lines for the floating window
+
+**`lua/smm/lyrics/`** — synced lyrics from lrclib.net
+
+- `lrclib.lua` — async fetch via `plenary.curl` (no auth): `/api/get` with track/artist/album/duration, falling back to `/api/search` with a cleaned title and picking the closest duration with synced lyrics
+- `parser.lua` — parses LRC (`[mm:ss.xx]` line tags, repeated tags, `[offset:]`, enhanced `<mm:ss.xx>` word tags) into `SMM_LyricLine`s; word start times missing from the source are interpolated by word length over a per-song pace (`estimate_pace`: 30th percentile of line gap / line length, clamped 35–140 ms per char, never more than 90% of the gap); `find_line`/`find_word`/`next_event` lookups
+- `render.lua` — builds the 3-line block (previous/current/next) plus highlight ranges; `fit()` truncates to the window width and scrolls the current line so the current word stays visible
+- `init.lua` — per-track cache (fetch on first sight), status (`loading`/`synced`/`plain`/`instrumental`/`none`), `build(track, position_ms, width, device_id)` returning lines, highlights and `next_change_ms`; config `playback.lyrics = { enabled, offset_ms, word_highlight }`. Per-device offsets calibrated with `:Spotify lyrics offset` are saved to `stdpath('state')/spotify/lyrics_offsets.json` and override `offset_ms`
 
 **`lua/smm/search/`** — Telescope pickers
 

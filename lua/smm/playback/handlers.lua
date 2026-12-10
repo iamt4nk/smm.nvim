@@ -6,6 +6,10 @@ local device = require 'smm.search.device'
 
 local M = {}
 
+-- Upper bound for request latency compensation. Anything slower (token refresh, retries)
+-- is not a plain network round trip and would over-correct.
+local MAX_LATENCY_COMPENSATION_MS = 500
+
 ---@alias SMM_SyncData { is_playing: boolean, current_pos: integer }
 
 ---Handles syncing with Spotify API to get current playback state
@@ -14,12 +18,20 @@ local M = {}
 function M.create_sync_handler(on_playback_update)
   -- We comment out debugging messages in this one, simply because the processing still takes time, and therefore could lead to extra resource exhaustion. Its not much but its a little
   return function(callback)
+    local sent_at = vim.uv.hrtime()
     api.get_playback_state(function(playback_response, playback_headers, status_code)
       if status_code == 200 or status_code == 204 then
         -- logger.debug('Playback Response: \n%s', vim.inspect(playback_response))
         -- logger.debug('Playback Response headers: \n%s', vim.inspect(playback_headers))
 
         local playback_info = utils.get_playbackinfo(playback_response)
+
+        -- Spotify reports the position at the time it handled the request. Assume that was
+        -- halfway through the round trip and move the position forward to "now".
+        if playback_info and playback_info.playing and playback_info.progress_ms then
+          local half_rtt_ms = (vim.uv.hrtime() - sent_at) / 2e6
+          playback_info.progress_ms = playback_info.progress_ms + math.floor(math.min(half_rtt_ms, MAX_LATENCY_COMPENSATION_MS))
+        end
         logger.debug('Playback Info:\n%s', vim.inspect(playback_info))
 
         -- Notify manager of updated playback info

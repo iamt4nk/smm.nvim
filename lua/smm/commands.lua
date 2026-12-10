@@ -18,6 +18,11 @@ end
 
 local function auth()
   local auth_info = require('smm.spotify.auth').initiate_oauth_flow()
+  if not auth_info then
+    logger.warn 'Spotify authorization did not complete; the saved refresh token was left unchanged'
+    return
+  end
+
   require('smm.spotify').auth_info = auth_info
 
   local token = require 'smm.spotify.token'
@@ -41,6 +46,8 @@ local function get_usage()
       select device - opens a menu to select which device to play on. Can be run to start a playback session.
       like_song - adds the current song to liked songs
       unlike_song - removes the current song from liked songs
+      lyrics - toggles synced lyrics in the playback window
+      lyrics offset [+N|-N|N|reset] - shows or adjusts the lyrics timing for the current device (ms, positive = earlier)
   ]]
 end
 
@@ -103,6 +110,17 @@ local function unlike_current_song()
   require('smm.playback').unlike_current_song()
 end
 
+---@param args string[]
+local function lyrics(args)
+  if args[2] == 'offset' then
+    require('smm.playback').lyrics_offset(args[3])
+  elseif #args == 1 then
+    require('smm.playback').toggle_lyrics()
+  else
+    logger.error 'Usage: `:Spotify lyrics` or `:Spotify lyrics offset [+N|-N|N|reset]`'
+  end
+end
+
 --- End local functions
 
 ---@param opts table
@@ -128,6 +146,8 @@ local function setup_premium(opts)
     like_current_song()
   elseif args[1] == 'unlike_song' then
     unlike_current_song()
+  elseif args[1] == 'lyrics' then
+    lyrics(args)
   elseif args[1] == 'next' then
     next()
   elseif args[1] == 'prev' then
@@ -163,8 +183,10 @@ local function setup_free(opts)
     toggle_window()
   elseif args[1] == 'auth' then
     auth()
+  elseif args[1] == 'lyrics' then
+    lyrics(args)
   else
-    logger.error 'Could not execute command. Usage: `:Spotify [auth]`'
+    logger.error 'Could not execute command. Usage: `:Spotify [auth|lyrics [offset ...]]`'
   end
 end
 
@@ -177,12 +199,14 @@ function M.setup()
         local args = vim.split(CmdLine, '%s+')
 
         if #args == 2 then
-          return { 'auth', 'pause', 'resume', 'play', 'next', 'prev', 'select', 'like_song', 'unlike_song' }
+          return { 'auth', 'pause', 'resume', 'play', 'next', 'prev', 'select', 'like_song', 'unlike_song', 'lyrics' }
         elseif #args == 3 then
           if args[2] == 'play' then
             return { 'song', 'album', 'artist', 'playlist', 'liked' }
           elseif args[2] == 'select' then
             return { 'device' }
+          elseif args[2] == 'lyrics' then
+            return { 'offset' }
           end
         end
         return {}

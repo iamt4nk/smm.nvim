@@ -29,8 +29,8 @@ function M.open_browser(url)
     return
   end
 
-  if platform == 'Windows' then
-    vim.fn.system { 'cmd', '/c', 'start', url }
+  if platform == 'Windows_NT' or platform == 'Windows' then
+    vim.fn.system { 'explorer.exe', url }
     return
   end
 end

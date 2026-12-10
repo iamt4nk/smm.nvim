@@ -180,6 +180,16 @@ function M.get_playback_info()
   return playback_info
 end
 
+---Gets the current playback position, interpolated from the last sync with the clock.
+---More precise than `playback_info.progress_ms`, which only changes on timer ticks.
+---@return integer|nil
+function M.get_position()
+  if not timer or not playback_info then
+    return nil
+  end
+  return timer:get_position()
+end
+
 function M.pause()
   if not playback_info then
     logger.error 'Playback has not started. Unable to pause'
