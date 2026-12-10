@@ -10,10 +10,17 @@ local M = {}
 ---@field text string The line text with all timing tags removed
 ---@field words SMM_LyricWord[]
 
--- Upper bound on how long a line is assumed to be sung when estimating word timings.
--- Keeps the highlight from crawling through a line across a long instrumental gap.
-local MS_PER_CHAR = 120
-local MIN_LINE_MS = 600
+-- Word timings are estimated from the song's own pace: the time between consecutive lines
+-- divided by their length. Lines followed by a pause skew that upwards, so a low percentile
+-- is used, which tracks the lines that are sung back to back.
+local PACE_PERCENTILE = 0.3
+local DEFAULT_MS_PER_CHAR = 70
+local MIN_MS_PER_CHAR = 35
+local MAX_MS_PER_CHAR = 140
+local MIN_PACE_CHARS = 8
+-- Never stretch a line over more than this share of the gap to the next line
+local MAX_GAP_SHARE = 0.9
+local MIN_LINE_MS = 300
 
 ---@param min string
 ---@param sec string
@@ -93,8 +100,39 @@ end
 ---Fills in start times for words that do not have one by spreading them across
 ---the time the line is sung, weighted by word length.
 ---@param line SMM_LyricLine
+---@return integer
+local function line_chars(line)
+  local chars = 0
+  for _, w in ipairs(line.words) do
+    chars = chars + (w.e - w.s) + 1
+  end
+  return chars
+end
+
+---Estimates how many milliseconds a character takes to sing in this song.
+---@param lines SMM_LyricLine[]
+---@return number
+function M.estimate_pace(lines)
+  local samples = {}
+  for idx = 1, #lines - 1 do
+    local chars = line_chars(lines[idx])
+    local gap = lines[idx + 1].time_ms - lines[idx].time_ms
+    if chars >= MIN_PACE_CHARS and gap > 0 then
+      table.insert(samples, gap / chars)
+    end
+  end
+  if #samples < 3 then
+    return DEFAULT_MS_PER_CHAR
+  end
+  table.sort(samples)
+  local pace = samples[math.max(1, math.ceil(#samples * PACE_PERCENTILE))]
+  return math.min(MAX_MS_PER_CHAR, math.max(MIN_MS_PER_CHAR, pace))
+end
+
+---@param line SMM_LyricLine
 ---@param end_ms integer
-local function interpolate_words(line, end_ms)
+---@param ms_per_char number
+local function interpolate_words(line, end_ms, ms_per_char)
   local words = line.words
   if #words == 0 then
     return
@@ -125,8 +163,9 @@ local function interpolate_words(line, end_ms)
       end
 
       if not to_ms_ then
-        local estimate = math.max(MIN_LINE_MS, chars * MS_PER_CHAR)
-        to_ms_ = math.min(end_ms, from_ms + estimate)
+        local estimate = math.max(MIN_LINE_MS, chars * ms_per_char)
+        local limit = line.time_ms + math.floor((end_ms - line.time_ms) * MAX_GAP_SHARE)
+        to_ms_ = math.min(limit, from_ms + estimate)
       end
       if to_ms_ < from_ms then
         to_ms_ = from_ms
@@ -199,10 +238,11 @@ function M.parse_lrc(lrc)
     end
   end
 
+  local ms_per_char = M.estimate_pace(lines)
   for idx, line in ipairs(lines) do
     local next_line = lines[idx + 1]
     local end_ms = next_line and next_line.time_ms or (line.time_ms + 10000)
-    interpolate_words(line, end_ms)
+    interpolate_words(line, end_ms, ms_per_char)
   end
 
   return lines

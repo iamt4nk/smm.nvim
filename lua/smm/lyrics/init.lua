@@ -19,9 +19,10 @@ local render = require 'smm.lyrics.render'
 local M = {}
 
 local CACHE_SIZE = 20
+local DEFAULT_DEVICE = 'default'
 
 ---@type SMM_LyricsConfig
-local config = { enabled = true, offset_ms = 0, word_highlight = true }
+local config = { enabled = true, offset_ms = 250, word_highlight = true }
 
 ---@type table<string, SMM_LyricsEntry>
 local cache = {}
@@ -33,6 +34,50 @@ local on_loaded = nil
 
 ---@type { key: string, lines: string[], highlights: SMM_LyricHighlight[] }|nil
 local last_render = nil
+
+-- Offsets calibrated with `:Spotify lyrics offset`, per Spotify device id.
+-- Output latency differs a lot between devices (e.g. Bluetooth headphones vs speakers).
+---@type table<string, integer>|nil
+local saved_offsets = nil
+
+---@return string
+local function offsets_path()
+  return vim.fn.stdpath 'state' .. '/spotify/lyrics_offsets.json'
+end
+
+---@return table<string, integer>
+local function load_offsets()
+  if saved_offsets then
+    return saved_offsets
+  end
+  saved_offsets = {}
+  local file = io.open(offsets_path(), 'r')
+  if file then
+    local data = file:read '*a'
+    file:close()
+    local ok, decoded = pcall(vim.json.decode, data)
+    if ok and type(decoded) == 'table' then
+      for device, value in pairs(decoded) do
+        if type(value) == 'number' then
+          saved_offsets[device] = math.floor(value)
+        end
+      end
+    end
+  end
+  return saved_offsets
+end
+
+local function save_offsets()
+  local path = offsets_path()
+  vim.fn.mkdir(vim.fn.fnamemodify(path, ':h'), 'p')
+  local file = io.open(path, 'w')
+  if not file then
+    logger.warn('Unable to save lyrics offset to %s', path)
+    return
+  end
+  file:write(vim.json.encode(next(saved_offsets) and saved_offsets or vim.empty_dict()))
+  file:close()
+end
 
 ---@param id string
 ---@param entry SMM_LyricsEntry
@@ -107,6 +152,29 @@ function M.on_loaded(callback)
   on_loaded = callback
 end
 
+---Effective lyric offset for a device: its calibrated value, else the configured `offset_ms`.
+---@param device_id string|nil
+---@return integer
+function M.get_offset(device_id)
+  local offsets = load_offsets()
+  return offsets[device_id or DEFAULT_DEVICE] or config.offset_ms or 0
+end
+
+---Saves a calibrated offset for a device.
+---@param device_id string|nil
+---@param offset_ms integer
+function M.set_offset(device_id, offset_ms)
+  load_offsets()[device_id or DEFAULT_DEVICE] = math.floor(offset_ms)
+  save_offsets()
+end
+
+---Forgets the calibrated offset for a device, falling back to the configured `offset_ms`.
+---@param device_id string|nil
+function M.reset_offset(device_id)
+  load_offsets()[device_id or DEFAULT_DEVICE] = nil
+  save_offsets()
+end
+
 ---@return boolean
 function M.is_enabled()
   return config.enabled
@@ -124,10 +192,11 @@ end
 ---@param track SMM_Track
 ---@param position_ms integer
 ---@param width integer Available display width
+---@param device_id string|nil Device playing, used to pick the calibrated offset
 ---@return SMM_LyricsBlock
-function M.build(track, position_ms, width)
+function M.build(track, position_ms, width, device_id)
   local entry = load(track)
-  local pos = position_ms + (config.offset_ms or 0)
+  local pos = position_ms + M.get_offset(device_id)
 
   local key, next_change_ms
   local line_idx, word_idx = 0, 0

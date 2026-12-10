@@ -44,7 +44,7 @@ The following are the default configurations. The only required ones are the `sp
          song_links = true,               -- Show clickable links for track, album, and artist
          lyrics = {
             enabled = true,               -- Show synced lyrics (from lrclib.net) under the playback info
-            offset_ms = 0,                -- Shift lyric timing; positive values show lyrics earlier
+            offset_ms = 250,              -- Shift lyric timing; positive values show lyrics earlier
             word_highlight = true,        -- Highlight the word currently being sung
          },
       },
@@ -88,13 +88,21 @@ There are a few other commands you can currently run if you are a Spotify Premiu
 - `:Spotify shuffle`: Toggle the shuffle state. (This adds a "S" to the playback window title)
 - `:Spotify repeat [track|off]`: Changes the repeat state. No argument after repeat will repeat the entire context (album, artist, playlist, etc.)
 - `:Spotify lyrics`: Toggle the lyrics section of the playback window (also available to free accounts).
+- `:Spotify lyrics offset [+N|-N|N|reset]`: Show or calibrate the lyrics timing for the current device, in ms (positive shows lyrics earlier).
 
 #### Lyrics
 Synced lyrics are fetched from [LRCLIB](https://lrclib.net) and shown under the playback info as three lines: the previous line, the current line and the next line. The word currently being sung is highlighted.
 
-LRCLIB lyrics are usually timed per line, so word timings are estimated by spreading each line across the time until the next line (weighted by word length). Lyrics with word-level timestamps (enhanced LRC) use the exact timings.
+LRCLIB lyrics are usually timed per line, so word timings are estimated: each song's singing pace is measured from how closely its lines follow each other, and each line's words are spread over that pace (weighted by word length). Lyrics with word-level timestamps (enhanced LRC) use the exact timings.
 
-The highlight is driven by a one-shot timer set for the exact moment the next word starts, so it does not depend on `timer_update_interval`. If the lyrics consistently run ahead of or behind the audio on your device, adjust `playback.lyrics.offset_ms`.
+The highlight is driven by a one-shot timer set for the exact moment the next word starts, so it does not depend on `timer_update_interval`.
+
+The position Spotify reports trails the audio a little, and every device adds its own output latency (Bluetooth headphones add a lot), so lyrics are shown `offset_ms` (default 250 ms) early. To calibrate, play a song and nudge it until the lines change on the beat:
+```
+:Spotify lyrics offset +100
+:Spotify lyrics offset -50
+```
+The calibrated value is saved per Spotify device (in `stdpath('state')/spotify/lyrics_offsets.json`) and takes precedence over `offset_ms`; `:Spotify lyrics offset reset` goes back to the configured value.
 
 The highlight groups can be overridden:
 - `SMMLyricsWord`: the current word (default: Spotify green, bold)

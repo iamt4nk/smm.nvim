@@ -20,7 +20,7 @@ local default_config = {
     song_links = true,
     lyrics = {
       enabled = true, -- Show synced lyrics (from lrclib.net) under the playback info
-      offset_ms = 0, -- Shift lyric timing; positive values show lyrics earlier
+      offset_ms = 250, -- Shift lyric timing; positive values show lyrics earlier. `:Spotify lyrics offset` calibrates per device
       word_highlight = true, -- Highlight the word currently being sung
     },
   },

@@ -47,6 +47,7 @@ local function get_usage()
       like_song - adds the current song to liked songs
       unlike_song - removes the current song from liked songs
       lyrics - toggles synced lyrics in the playback window
+      lyrics offset [+N|-N|N|reset] - shows or adjusts the lyrics timing for the current device (ms, positive = earlier)
   ]]
 end
 
@@ -109,8 +110,15 @@ local function unlike_current_song()
   require('smm.playback').unlike_current_song()
 end
 
-local function toggle_lyrics()
-  require('smm.playback').toggle_lyrics()
+---@param args string[]
+local function lyrics(args)
+  if args[2] == 'offset' then
+    require('smm.playback').lyrics_offset(args[3])
+  elseif #args == 1 then
+    require('smm.playback').toggle_lyrics()
+  else
+    logger.error 'Usage: `:Spotify lyrics` or `:Spotify lyrics offset [+N|-N|N|reset]`'
+  end
 end
 
 --- End local functions
@@ -139,7 +147,7 @@ local function setup_premium(opts)
   elseif args[1] == 'unlike_song' then
     unlike_current_song()
   elseif args[1] == 'lyrics' then
-    toggle_lyrics()
+    lyrics(args)
   elseif args[1] == 'next' then
     next()
   elseif args[1] == 'prev' then
@@ -176,9 +184,9 @@ local function setup_free(opts)
   elseif args[1] == 'auth' then
     auth()
   elseif args[1] == 'lyrics' then
-    toggle_lyrics()
+    lyrics(args)
   else
-    logger.error 'Could not execute command. Usage: `:Spotify [auth|lyrics]`'
+    logger.error 'Could not execute command. Usage: `:Spotify [auth|lyrics [offset ...]]`'
   end
 end
 
@@ -197,6 +205,8 @@ function M.setup()
             return { 'song', 'album', 'artist', 'playlist', 'liked' }
           elseif args[2] == 'select' then
             return { 'device' }
+          elseif args[2] == 'lyrics' then
+            return { 'offset' }
           end
         end
         return {}

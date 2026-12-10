@@ -49,9 +49,9 @@ Key style rules (from `.stylua.toml`): 2-space indent, single quotes preferred, 
 **`lua/smm/lyrics/`** — synced lyrics from lrclib.net
 
 - `lrclib.lua` — async fetch via `plenary.curl` (no auth): `/api/get` with track/artist/album/duration, falling back to `/api/search` with a cleaned title and picking the closest duration with synced lyrics
-- `parser.lua` — parses LRC (`[mm:ss.xx]` line tags, repeated tags, `[offset:]`, enhanced `<mm:ss.xx>` word tags) into `SMM_LyricLine`s; word start times missing from the source are interpolated by word length; `find_line`/`find_word`/`next_event` lookups
+- `parser.lua` — parses LRC (`[mm:ss.xx]` line tags, repeated tags, `[offset:]`, enhanced `<mm:ss.xx>` word tags) into `SMM_LyricLine`s; word start times missing from the source are interpolated by word length over a per-song pace (`estimate_pace`: 30th percentile of line gap / line length, clamped 35–140 ms per char, never more than 90% of the gap); `find_line`/`find_word`/`next_event` lookups
 - `render.lua` — builds the 3-line block (previous/current/next) plus highlight ranges; `fit()` truncates to the window width and scrolls the current line so the current word stays visible
-- `init.lua` — per-track cache (fetch on first sight), status (`loading`/`synced`/`plain`/`instrumental`/`none`), `build(track, position_ms, width)` returning lines, highlights and `next_change_ms`; config `playback.lyrics = { enabled, offset_ms, word_highlight }`
+- `init.lua` — per-track cache (fetch on first sight), status (`loading`/`synced`/`plain`/`instrumental`/`none`), `build(track, position_ms, width, device_id)` returning lines, highlights and `next_change_ms`; config `playback.lyrics = { enabled, offset_ms, word_highlight }`. Per-device offsets calibrated with `:Spotify lyrics offset` are saved to `stdpath('state')/spotify/lyrics_offsets.json` and override `offset_ms`
 
 **`lua/smm/search/`** — Telescope pickers
 

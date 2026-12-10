@@ -100,7 +100,7 @@ local function build_lyrics(playback_info)
     return nil
   end
   local position = manager.get_position() or playback_info.progress_ms or 0
-  return lyrics.build(playback_info.track, position, config.get().playback_width - (LEFT_PAD * 2))
+  return lyrics.build(playback_info.track, position, config.get().playback_width - (LEFT_PAD * 2), playback_info.device_id)
 end
 
 ---@param buf integer
@@ -258,6 +258,37 @@ local function reset_lyrics_state()
   lyrics_count = 0
   lyrics_key = nil
   lyrics.reset()
+end
+
+---Show or calibrate the lyrics timing offset for the current device.
+---`+N`/`-N` adjust it by N ms, `N` sets it, `reset` returns to the configured `offset_ms`.
+---Positive values show lyrics earlier.
+---@param arg string|nil
+function M.lyrics_offset(arg)
+  local playback_info = manager.get_playback_info()
+  local device_id = playback_info and playback_info.device_id or nil
+
+  if arg == 'reset' then
+    lyrics.reset_offset(device_id)
+  elseif arg then
+    local sign, amount = arg:match '^([+-]?)(%d+)$'
+    if not amount then
+      logger.error 'Usage: `:Spotify lyrics offset [+N|-N|N|reset]` (milliseconds, positive shows lyrics earlier)'
+      return
+    end
+    local value = tonumber(amount)
+    if sign == '+' then
+      value = lyrics.get_offset(device_id) + value
+    elseif sign == '-' then
+      value = lyrics.get_offset(device_id) - value
+    end
+    lyrics.set_offset(device_id, value)
+  end
+
+  logger.info('Lyrics offset: %d ms%s', lyrics.get_offset(device_id), device_id and '' or ' (no active device)')
+  if arg and M.playback_window and M.playback_window.is_showing then
+    M.update_playback_window(playback_info)
+  end
 end
 
 ---Toggle the lyrics section of the playback window
