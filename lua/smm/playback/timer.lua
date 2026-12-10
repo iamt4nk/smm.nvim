@@ -2,7 +2,9 @@ local logger = require 'smm.utils.logger'
 local config = require 'smm.playback.config'
 
 ---@class SMM_PlaybackTimer
----@field current_pos integer The current position in milliseconds
+---@field current_pos integer The current position in milliseconds (as of the last tick)
+---@field anchor_pos integer Position (ms) at `anchor_time`
+---@field anchor_time number Monotonic clock time (ms) the position was last anchored at
 ---@field update_interval integer How often the timer should update
 ---@field is_updating boolean Whether or not the timer should send updates.
 ---@field update fun(current_pos: integer|nil) Where to send the updated timestamp
@@ -17,11 +19,20 @@ local config = require 'smm.playback.config'
 local Timer = {}
 Timer.__index = Timer
 
+---Monotonic clock in milliseconds with sub-millisecond precision.
+---Unlike `vim.uv.now()` this is not cached per loop iteration.
+---@return number
+local function now_ms()
+  return vim.uv.hrtime() / 1e6
+end
+
 ---@param opts table
 ---@return SMM_PlaybackTimer
 function Timer:new(opts)
   local instance = {
     current_pos = 0,
+    anchor_pos = 0,
+    anchor_time = now_ms(),
     update_interval = config.get().timer_update_interval,
     is_updating = false,
     update = opts.update and opts.update or nil,
@@ -49,7 +60,9 @@ function Timer:start()
 
       local override_sync = false
       if self.is_updating then
-        self.current_pos = self.current_pos + self.update_interval
+        -- Derive the position from the clock rather than counting ticks, so scheduling
+        -- jitter never accumulates as drift between syncs
+        self.current_pos = self:get_position()
         if self.update then
           override_sync = self.update(self.current_pos)
           -- logger.debug('[TIMER] Update called back return override_sync: %s', tostring(override_sync))
@@ -67,8 +80,7 @@ function Timer:start()
             self.last_sync_time = current_time
             self.sync(function(sync_data)
               if sync_data then
-                self.current_pos = sync_data.current_pos
-                self.is_updating = sync_data.is_playing
+                self:set_position(sync_data.current_pos, sync_data.is_playing)
                 self.update(self.current_pos)
               else
                 self:pause()
@@ -85,24 +97,50 @@ function Timer:start()
   -- logger.debug('Started timer: %s', vim.inspect(self.timer))
 end
 
+---Current playback position in ms, interpolated from the last sync using the clock.
+---@return integer
+function Timer:get_position()
+  if self.is_updating then
+    return math.floor(self.anchor_pos + (now_ms() - self.anchor_time))
+  end
+  return self.anchor_pos
+end
+
+---Re-anchors the position, e.g. after a sync.
+---@param pos integer
+---@param is_playing boolean
+function Timer:set_position(pos, is_playing)
+  self.anchor_pos = pos
+  self.anchor_time = now_ms()
+  self.current_pos = pos
+  self.is_updating = is_playing
+end
+
 function Timer:pause()
+  self.anchor_pos = self:get_position()
+  self.anchor_time = now_ms()
+  self.current_pos = self.anchor_pos
   self.is_updating = false
 end
 
 function Timer:resume()
-  self.is_updating = true
+  if not self.is_updating then
+    self.anchor_time = now_ms()
+    self.is_updating = true
+  end
 end
 
 function Timer:reset()
   self.current_pos = 0
+  self.anchor_pos = 0
+  self.anchor_time = now_ms()
 end
 
 function Timer:force_sync()
   if not self.sync then return end
   self.sync(function(sync_data)
     if sync_data then
-      self.current_pos = sync_data.current_pos
-      self.is_updating = sync_data.is_playing
+      self:set_position(sync_data.current_pos, sync_data.is_playing)
       self.update(self.current_pos)
     else
       self:pause()

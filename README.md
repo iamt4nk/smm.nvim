@@ -42,6 +42,11 @@ The following are the default configurations. The only required ones are the `sp
          playback_width = 40,             -- Width of the playback window
          progress_bar_width = 35,         -- Width of the progress bar
          song_links = true,               -- Show clickable links for track, album, and artist
+         lyrics = {
+            enabled = true,               -- Show synced lyrics (from lrclib.net) under the playback info
+            offset_ms = 0,                -- Shift lyric timing; positive values show lyrics earlier
+            word_highlight = true,        -- Highlight the word currently being sung
+         },
       },
 
       spotify = {
@@ -82,6 +87,19 @@ There are a few other commands you can currently run if you are a Spotify Premiu
 - `:Spotify prev`: Go to the previous song (if available)
 - `:Spotify shuffle`: Toggle the shuffle state. (This adds a "S" to the playback window title)
 - `:Spotify repeat [track|off]`: Changes the repeat state. No argument after repeat will repeat the entire context (album, artist, playlist, etc.)
+- `:Spotify lyrics`: Toggle the lyrics section of the playback window (also available to free accounts).
+
+#### Lyrics
+Synced lyrics are fetched from [LRCLIB](https://lrclib.net) and shown under the playback info as three lines: the previous line, the current line and the next line. The word currently being sung is highlighted.
+
+LRCLIB lyrics are usually timed per line, so word timings are estimated by spreading each line across the time until the next line (weighted by word length). Lyrics with word-level timestamps (enhanced LRC) use the exact timings.
+
+The highlight is driven by a one-shot timer set for the exact moment the next word starts, so it does not depend on `timer_update_interval`. If the lyrics consistently run ahead of or behind the audio on your device, adjust `playback.lyrics.offset_ms`.
+
+The highlight groups can be overridden:
+- `SMMLyricsWord`: the current word (default: Spotify green, bold)
+- `SMMLyricsCurrent`: the rest of the current line (default: bold)
+- `SMMLyricsDim`: the previous/next lines and status messages (default: links to `Comment`)
 
 
 > [!NOTE]

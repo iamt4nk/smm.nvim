@@ -3,6 +3,7 @@ local spotify = require 'smm.spotify'
 local manager = require 'smm.playback.manager'
 local logger = require 'smm.utils.logger'
 local utils = require 'smm.playback.utils'
+local lyrics = require 'smm.lyrics'
 local Window = require('smm.models.ui.interface').Window
 
 local M = {}
@@ -22,6 +23,16 @@ local LEFT_PAD = 2
 local last_track_id = nil
 local last_title = nil
 local cached_links = nil
+
+local lyrics_ns = vim.api.nvim_create_namespace 'smm_lyrics'
+-- Buffer row (0-indexed) of the first lyric line, and how many lyric lines are shown
+local lyrics_row = nil
+local lyrics_count = 0
+local lyrics_key = nil
+---@type uv_timer_t|nil
+local lyrics_timer = nil
+-- Fire slightly after the boundary so the clock is guaranteed to be past it
+local LYRICS_TIMER_SLACK_MS = 2
 
 -- Reads buffer line to compute extmark positions, sets the extmark, and returns
 -- the { line_nr, col_start, col_end, url } entry for later re-application.
@@ -82,11 +93,116 @@ local function setup_track_link(buf, playback_info)
   end
 end
 
----@param playback_info SMM_PlaybackInfo
+---@param playback_info SMM_PlaybackInfo|nil
+---@return SMM_LyricsBlock|nil
+local function build_lyrics(playback_info)
+  if not lyrics.is_enabled() or not playback_info or playback_info.is_advertisement or not playback_info.track then
+    return nil
+  end
+  local position = manager.get_position() or playback_info.progress_ms or 0
+  return lyrics.build(playback_info.track, position, config.get().playback_width - (LEFT_PAD * 2))
+end
+
+---@param buf integer
+---@param block SMM_LyricsBlock
+local function apply_lyrics_highlights(buf, block)
+  vim.api.nvim_buf_clear_namespace(buf, lyrics_ns, 0, -1)
+  if not lyrics_row then
+    return
+  end
+  for _, hl in ipairs(block.highlights) do
+    vim.api.nvim_buf_set_extmark(buf, lyrics_ns, lyrics_row + hl[1], LEFT_PAD + hl[2], {
+      end_row = lyrics_row + hl[1],
+      end_col = LEFT_PAD + hl[3],
+      hl_group = hl[4],
+      priority = hl[5],
+    })
+  end
+end
+
+local function stop_lyrics_timer()
+  if lyrics_timer then
+    lyrics_timer:stop()
+  end
+end
+
+local refresh_lyrics
+
+---Arms a one-shot timer for the exact moment the highlighted word or line changes,
+---so lyrics update on time regardless of `timer_update_interval`.
+---@param block SMM_LyricsBlock|nil
+---@param playback_info SMM_PlaybackInfo|nil
+local function schedule_lyrics_refresh(block, playback_info)
+  if not block or not block.next_change_ms or not playback_info or not playback_info.playing then
+    stop_lyrics_timer()
+    return
+  end
+  if not lyrics_timer then
+    lyrics_timer = vim.uv.new_timer()
+  end
+  lyrics_timer:stop()
+  lyrics_timer:start(math.max(0, block.next_change_ms) + LYRICS_TIMER_SLACK_MS, 0, vim.schedule_wrap(function()
+    refresh_lyrics()
+  end))
+end
+
+---Re-renders only the lyric lines, leaving the rest of the window untouched.
+refresh_lyrics = function()
+  if not M.playback_window or not M.playback_window.is_showing or not lyrics_row then
+    return
+  end
+  local buf = M.playback_window.buf
+  if not buf or not vim.api.nvim_buf_is_valid(buf) then
+    return
+  end
+
+  local playback_info = manager.get_playback_info()
+  local block = build_lyrics(playback_info)
+  if not block or #block.lines ~= lyrics_count then
+    -- Layout changed (e.g. lyrics finished loading): redraw everything
+    M.update_playback_window(playback_info)
+    return
+  end
+
+  if block.key ~= lyrics_key then
+    lyrics_key = block.key
+    local padded = {}
+    for i, line in ipairs(block.lines) do
+      padded[i] = string.rep(' ', LEFT_PAD) .. line .. string.rep(' ', LEFT_PAD)
+    end
+    vim.api.nvim_buf_set_lines(buf, lyrics_row, lyrics_row + lyrics_count, false, padded)
+    apply_lyrics_highlights(buf, block)
+  end
+  schedule_lyrics_refresh(block, playback_info)
+end
+
+---@param playback_info SMM_PlaybackInfo|nil
 function M.update_playback_window(playback_info)
   if M.playback_window then
     local lines = utils.format_playback_lines(playback_info)
+
+    local block = build_lyrics(playback_info)
+    if block then
+      table.insert(lines, '')
+      -- Content line k sits on buffer row k because of the one-line top padding
+      lyrics_row = #lines + 1
+      lyrics_count = #block.lines
+      lyrics_key = block.key
+      vim.list_extend(lines, block.lines)
+    else
+      lyrics_row = nil
+      lyrics_count = 0
+      lyrics_key = nil
+    end
+
     M.playback_window:update_window(lines)
+
+    if block then
+      apply_lyrics_highlights(M.playback_window.buf, block)
+    else
+      vim.api.nvim_buf_clear_namespace(M.playback_window.buf, lyrics_ns, 0, -1)
+    end
+    schedule_lyrics_refresh(block, playback_info)
     if config.get().song_links then
       local current_track_id = playback_info and playback_info.track and playback_info.track.id
       if current_track_id ~= last_track_id then
@@ -123,12 +239,41 @@ end
 ---@param user_config table|nil
 function M.setup(user_config)
   config.setup(user_config or {})
+  lyrics.setup(config.get().lyrics)
+  lyrics.on_loaded(function()
+    if M.playback_window and M.playback_window.is_showing then
+      M.update_playback_window(manager.get_playback_info())
+    end
+  end)
+end
+
+---Close the lyrics timer and forget lyric layout state
+local function reset_lyrics_state()
+  if lyrics_timer then
+    lyrics_timer:stop()
+    lyrics_timer:close()
+    lyrics_timer = nil
+  end
+  lyrics_row = nil
+  lyrics_count = 0
+  lyrics_key = nil
+  lyrics.reset()
+end
+
+---Toggle the lyrics section of the playback window
+function M.toggle_lyrics()
+  local enabled = lyrics.toggle()
+  logger.debug('Lyrics %s', enabled and 'enabled' or 'disabled')
+  if M.playback_window and M.playback_window.is_showing then
+    M.update_playback_window(manager.get_playback_info())
+  end
 end
 
 ---Toggle the playback window on/off
 function M.toggle_window()
   if M.playback_window and M.playback_window.is_showing then
     logger.debug 'Hiding playback window'
+    reset_lyrics_state()
     M.playback_window:close()
     last_track_id = nil
     last_title = nil
@@ -156,6 +301,9 @@ function M.toggle_window()
 
   M.playback_window = Window:new(title, lines, width, height, position)
   vim.api.nvim_set_hl(0, 'SMMTrackLink', { fg = '#1ED760', underdotted = true })
+  vim.api.nvim_set_hl(0, 'SMMLyricsCurrent', { bold = true, default = true })
+  vim.api.nvim_set_hl(0, 'SMMLyricsWord', { fg = '#1ED760', bold = true, default = true })
+  vim.api.nvim_set_hl(0, 'SMMLyricsDim', { link = 'Comment', default = true })
 
   logger.debug 'Starting playback session'
   manager.start_session()
